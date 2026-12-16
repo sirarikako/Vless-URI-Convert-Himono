@@ -1,0 +1,127 @@
+name: W0 official WASM probe
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    # Pin a supported OS for the fixed Playwright browser dependency.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: MetaCubeX/mihomo
+          ref: af0c8cd6fe314e01cad8bb6bfbe3df717262a1a0
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build and compare native and WASM
+        working-directory: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p cmd/w0probe
+          cp ../w0/main.go cmd/w0probe/
+          go run ./cmd/w0probe > ../native.json
+          # sing v0.5.9 uses !windows for a Unix-only Iovec helper.
+          # Adapt only the build constraint in a disposable module copy.
+          go mod download github.com/metacubex/sing
+          mkdir -p ../sing-wasm
+          cp -a "$(go env GOMODCACHE)/github.com/metacubex/sing@v0.5.9/." ../sing-wasm/
+          chmod -R u+w ../sing-wasm
+          grep -Fxq '//go:build !windows' ../sing-wasm/common/buf/buffer_unix.go
+          sed -i 's@^//go:build !windows$@//go:build !windows \&\& !js@' ../sing-wasm/common/buf/buffer_unix.go
+          grep -Fxq '//go:build !windows && !js' ../sing-wasm/common/buf/buffer_unix.go
+          # Raw socket syscalls are unavailable in browser WASM.
+          grep -Fxq '//go:build !windows' ../sing-wasm/common/bufio/vectorised_unix.go
+          sed -i 's@^//go:build !windows$@//go:build !windows \&\& !js@' ../sing-wasm/common/bufio/vectorised_unix.go
+          cat > ../sing-wasm/common/bufio/vectorised_js.go <<'GOEOF'
+          //go:build js && wasm
+
+          package bufio
+
+          import (
+              "errors"
+              "github.com/metacubex/sing/common/buf"
+              M "github.com/metacubex/sing/common/metadata"
+          )
+
+          type syscallVectorisedWriterFields struct{}
+
+          func (w *SyscallVectorisedWriter) WriteVectorised(buffers []*buf.Buffer) error {
+              buf.ReleaseMulti(buffers)
+              return errors.New("raw socket writes unavailable in browser WASM")
+          }
+
+          func (w *SyscallVectorisedPacketWriter) WriteVectorisedPacket(buffers []*buf.Buffer, destination M.Socksaddr) error {
+              buf.ReleaseMulti(buffers)
+              return errors.New("raw socket writes unavailable in browser WASM")
+          }
+          GOEOF
+          go mod edit -replace github.com/metacubex/sing=../sing-wasm
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -trimpath -o ../probe.wasm ./cmd/w0probe
+          "$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ../probe.wasm > ../wasm.json
+          diff -u ../native.json ../wasm.json
+          wc -c ../probe.wasm
+          gzip -c ../probe.wasm | wc -c
+      - uses: actions/upload-artifact@v4
+        with:
+          name: w0-probe
+          path: |
+            probe.wasm
+            native.json
+            wasm.json
+      - name: Build production converter and offline bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist upstream/cmd/browserconverter
+          cp engine/*.go upstream/cmd/browserconverter/
+          (cd upstream && GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ../dist/converter.wasm ./cmd/browserconverter)
+          cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/
+          python3 scripts/package.py
+      - name: Test in real Chromium
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --no-save --package-lock=false playwright@1.51.1 yaml@2.8.2
+          npx playwright install --with-deps chromium
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory dist > /tmp/converter-http.log 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          for i in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:8765/ > /dev/null; then break; fi
+            sleep 1
+          done
+          node tests/browser.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: converter-site
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          path: dist/
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: probe
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/deploy-pages@v4
