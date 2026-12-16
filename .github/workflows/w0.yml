@@ -31,6 +31,16 @@ jobs:
           mkdir -p cmd/w0probe
           cp ../w0/main.go cmd/w0probe/
           go run ./cmd/w0probe > ../native.json
+          # sing v0.5.9 uses !windows for a Unix-only Iovec helper.
+          # Adapt only the build constraint in a disposable module copy.
+          go mod download github.com/metacubex/sing
+          mkdir -p ../sing-wasm
+          cp -a "$(go env GOMODCACHE)/github.com/metacubex/sing@v0.5.9/." ../sing-wasm/
+          chmod -R u+w ../sing-wasm
+          grep -Fxq '//go:build !windows' ../sing-wasm/common/buf/buffer_unix.go
+          sed -i 's@^//go:build !windows$@//go:build !windows \&\& !js@' ../sing-wasm/common/buf/buffer_unix.go
+          grep -Fxq '//go:build !windows && !js' ../sing-wasm/common/buf/buffer_unix.go
+          go mod edit -replace github.com/metacubex/sing=../sing-wasm
           GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -trimpath -o ../probe.wasm ./cmd/w0probe
           "$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ../probe.wasm > ../wasm.json
           diff -u ../native.json ../wasm.json
