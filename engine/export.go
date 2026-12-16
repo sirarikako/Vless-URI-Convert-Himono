@@ -37,7 +37,13 @@ func exportYAML(nodes []map[string]any, mode, template string) (string, error) {
 			}
 		}
 	}
-	if mode == "full" { used["PROXY"] = true }
+	preset := ""
+	if mode == "full" {
+		var err error
+		preset, err = routingPreset(template)
+		if err != nil { return "", err }
+		reserveRoutingNames(used, preset)
+	}
 	names := make([]string, 0, len(nodes))
 	for _, node := range nodes {
 		base, _ := node["name"].(string)
@@ -51,12 +57,7 @@ func exportYAML(nodes []map[string]any, mode, template string) (string, error) {
 	}
 	switch mode {
 	case "full":
-		cfg = map[string]any{
-			"mixed-port": 7890, "allow-lan": false, "mode": "rule", "log-level": "info",
-			"proxies": existing,
-			"proxy-groups": []any{map[string]any{"name":"PROXY", "type":"select", "proxies":names}},
-			"rules": []string{"MATCH,PROXY"},
-		}
+		cfg = fullConfig(existing, names, preset)
 	case "nodes", "provider":
 		cfg = map[string]any{"proxies": existing}
 	case "template":
