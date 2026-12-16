@@ -40,6 +40,32 @@ jobs:
           grep -Fxq '//go:build !windows' ../sing-wasm/common/buf/buffer_unix.go
           sed -i 's@^//go:build !windows$@//go:build !windows \&\& !js@' ../sing-wasm/common/buf/buffer_unix.go
           grep -Fxq '//go:build !windows && !js' ../sing-wasm/common/buf/buffer_unix.go
+          # Raw socket syscalls are unavailable in browser WASM.
+          grep -Fxq '//go:build !windows' ../sing-wasm/common/bufio/vectorised_unix.go
+          sed -i 's@^//go:build !windows$@//go:build !windows \&\& !js@' ../sing-wasm/common/bufio/vectorised_unix.go
+          cat > ../sing-wasm/common/bufio/vectorised_js.go <<'GOEOF'
+          //go:build js && wasm
+
+          package bufio
+
+          import (
+              "errors"
+              "github.com/metacubex/sing/common/buf"
+              M "github.com/metacubex/sing/common/metadata"
+          )
+
+          type syscallVectorisedWriterFields struct{}
+
+          func (w *SyscallVectorisedWriter) WriteVectorised(buffers []*buf.Buffer) error {
+              buf.ReleaseMulti(buffers)
+              return errors.New("raw socket writes unavailable in browser WASM")
+          }
+
+          func (w *SyscallVectorisedPacketWriter) WriteVectorisedPacket(buffers []*buf.Buffer, destination M.Socksaddr) error {
+              buf.ReleaseMulti(buffers)
+              return errors.New("raw socket writes unavailable in browser WASM")
+          }
+          GOEOF
           go mod edit -replace github.com/metacubex/sing=../sing-wasm
           GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -trimpath -o ../probe.wasm ./cmd/w0probe
           "$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ../probe.wasm > ../wasm.json
