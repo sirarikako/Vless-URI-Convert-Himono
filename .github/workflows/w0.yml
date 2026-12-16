@@ -1,0 +1,45 @@
+name: W0 official WASM probe
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: MetaCubeX/mihomo
+          ref: af0c8cd6fe314e01cad8bb6bfbe3df717262a1a0
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build and compare native and WASM
+        working-directory: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p cmd/w0probe
+          cp ../w0/main.go cmd/w0probe/
+          go run ./cmd/w0probe > ../native.json
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -trimpath -o ../probe.wasm ./cmd/w0probe
+          "$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ../probe.wasm > ../wasm.json
+          diff -u ../native.json ../wasm.json
+          wc -c ../probe.wasm
+          gzip -c ../probe.wasm | wc -c
+      - uses: actions/upload-artifact@v4
+        with:
+          name: w0-probe
+          path: |
+            probe.wasm
+            native.json
+            wasm.json
