@@ -2,6 +2,18 @@
 const $ = id => document.getElementById(id);
 const input = $("input"), output = $("output"), mode = $("mode"), template = $("template");
 const convert = $("convert"), copy = $("copy"), download = $("download");
+const routing = $("routing");
+const routingHints = {
+  global: "全部流量走代理，不下载远程规则。",
+  gfw: "已知 GFW 域名走代理，其余直连；未收录的受限网站可能无法访问。",
+  cn: "局域网与国内网络直连，其余代理。",
+  detailed: "AI、Google、GitHub、YouTube、Telegram、流媒体等独立策略组；可在客户端切换。"
+};
+function updateRouting() {
+  $("routing-panel").hidden = mode.value !== "full";
+  $("routing-hint").textContent = routingHints[routing.value] +
+    (routing.value === "global" ? "" : " 导入后由 Mihomo 经 PROXY 下载 MetaCubeX MRS 规则，每 24 小时更新；首次下载需要节点可用。");
+}
 let ready = false;
 const fixture = "vless://12345678-1234-4234-8234-123456789abc@example.invalid:443?encryption=none&security=tls&sni=tls.example.invalid&fp=chrome&type=xhttp&host=host.example.invalid&path=%2Ftest&mode=auto#Example";
 function status(message) { $("status").textContent = message; }
@@ -35,7 +47,9 @@ async function initialize() {
 }
 input.addEventListener("input", changed);
 template.addEventListener("input", changed);
-mode.addEventListener("change", () => { $("template-panel").hidden = mode.value !== "template"; changed(); });
+mode.addEventListener("change", () => { $("template-panel").hidden = mode.value !== "template"; updateRouting(); changed(); });
+routing.addEventListener("change", () => { updateRouting(); changed(); });
+updateRouting();
 $("example").addEventListener("click", () => { input.value = fixture; changed(); });
 $("clear").addEventListener("click", () => { input.value = template.value = ""; $("template-file").value = ""; changed(); input.focus(); });
 $("template-file").addEventListener("change", async () => {
@@ -48,7 +62,7 @@ convert.addEventListener("click", () => {
   invalidate();
   if (!ready) return;
   try {
-    const result = JSON.parse(globalThis.mihomoConvert(input.value, mode.value, mode.value === "template" ? template.value : ""));
+    const result = JSON.parse(globalThis.mihomoConvert(input.value, mode.value, mode.value === "template" ? template.value : mode.value === "full" ? routing.value : ""));
     if (result.error) { status(result.error); return; }
     output.value = result.yaml;
     copy.disabled = download.disabled = false;
