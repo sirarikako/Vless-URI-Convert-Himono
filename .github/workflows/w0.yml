@@ -1,13 +1,15 @@
 name: W0 official WASM probe
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -18,7 +20,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.26.x'
+          go-version: '1.26.11'
           cache: false
       - uses: actions/setup-node@v4
         with:
@@ -79,3 +81,46 @@ jobs:
             probe.wasm
             native.json
             wasm.json
+      - name: Build production converter and offline bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist upstream/cmd/browserconverter
+          cp engine/*.go upstream/cmd/browserconverter/
+          (cd upstream && GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ../dist/converter.wasm ./cmd/browserconverter)
+          cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/
+          python3 scripts/package.py
+      - name: Test in real Chromium
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --no-save --package-lock=false playwright@1.51.1 yaml@2.8.2
+          npx playwright install --with-deps chromium
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory dist > /tmp/converter-http.log 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          for i in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:8765/ > /dev/null; then break; fi
+            sleep 1
+          done
+          node tests/browser.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: converter-site
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          path: dist/
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: probe
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/deploy-pages@v4
