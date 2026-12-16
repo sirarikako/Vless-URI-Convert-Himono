@@ -40,7 +40,7 @@ const fixture = "vless://12345678-1234-4234-8234-123456789abc@example.invalid:44
       assert.equal(yaml.parse(await page.locator("#output").inputValue()).proxies.length, 2);
       await page.locator("#mode").selectOption("template");
       await page.locator("#input").fill(fixture);
-      await page.locator("#template").fill("proxies:\n  - {name: Example, type: direct}\nrules: [MATCH,DIRECT]\nproxy-groups: []");
+      await page.locator("#template").fill("proxies:\n  - {name: Example, type: direct}\nrules: ['MATCH,DIRECT']\nproxy-groups: []");
       await page.locator("#convert").click();
       data = yaml.parse(await page.locator("#output").inputValue());
       assert.equal(data.proxies.length, 2);
@@ -54,6 +54,7 @@ const fixture = "vless://12345678-1234-4234-8234-123456789abc@example.invalid:44
       assert.equal(await page.locator("#input").inputValue(), "");
       assert.equal(await page.locator("#template").inputValue(), "");
       assert.ok(requests.every(url => target.startsWith("file:") ? url.startsWith("file:") || url.startsWith("blob:") : url.startsWith("http://127.0.0.1:8765/") || url.startsWith("blob:")));
+      console.log(target.startsWith('file:') ? 'Offline HTML tests passed' : 'Online site tests passed');
       await page.close();
     }
     console.log("Chromium online and offline smoke tests passed");
