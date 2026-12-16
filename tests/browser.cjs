@@ -1,0 +1,61 @@
+const { chromium } = require("playwright");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const {pathToFileURL} = require("node:url");
+const yaml = require("yaml");
+const fixture = "vless://12345678-1234-4234-8234-123456789abc@example.invalid:443?encryption=none&security=tls&sni=tls.example.invalid&type=xhttp&host=host.example.invalid&path=%2Ftest&mode=auto&extra=%7B%22xPaddingBytes%22%3A%22100-1000%22%7D#Example";
+(async () => {
+  const browser = await chromium.launch({headless:true});
+  try {
+    for (const target of ["http://127.0.0.1:8765/", pathToFileURL(path.resolve("dist/offline.html")).href]) {
+      const page = await browser.newPage({acceptDownloads:true});
+      const requests = [];
+      page.on("request", req => requests.push(req.url()));
+      await page.goto(target);
+      await page.locator("#convert:enabled").waitFor({timeout:30000});
+      await page.locator("#input").fill(fixture);
+      await page.locator("#convert").click();
+      let data = yaml.parse(await page.locator("#output").inputValue());
+      assert.equal(data.proxies[0].type, "vless");
+      assert.equal(data.proxies[0].network, "xhttp");
+      assert.equal(data.proxies[0].tls, true);
+      assert.equal(data.proxies[0].servername, "tls.example.invalid");
+      assert.equal(data.proxies[0]["xhttp-opts"].host, "host.example.invalid");
+      assert.equal(data.proxies[0]["xhttp-opts"].path, "/test");
+      assert.ok(data.proxies[0]["xhttp-opts"]["x-padding-bytes"]);
+      assert.deepEqual(data.rules, ["MATCH,PROXY"]);
+      assert.deepEqual(data["proxy-groups"][0].proxies, ["Example"]);
+      const download = page.waitForEvent("download");
+      await page.locator("#download").click();
+      assert.equal((await download).suggestedFilename(), "config.yaml");
+      await page.locator("#mode").selectOption("provider");
+      await page.locator("#input").fill(Buffer.from(fixture+"\n"+fixture).toString("base64"));
+      await page.locator("#convert").click();
+      data = yaml.parse(await page.locator("#output").inputValue());
+      assert.equal(data.proxies.length, 2);
+      assert.notEqual(data.proxies[0].name, data.proxies[1].name);
+      assert.deepEqual(Object.keys(data), ["proxies"]);
+      await page.locator("#mode").selectOption("nodes");
+      await page.locator("#convert").click();
+      assert.equal(yaml.parse(await page.locator("#output").inputValue()).proxies.length, 2);
+      await page.locator("#mode").selectOption("template");
+      await page.locator("#input").fill(fixture);
+      await page.locator("#template").fill("proxies:\n  - {name: Example, type: direct}\nrules: [MATCH,DIRECT]\nproxy-groups: []");
+      await page.locator("#convert").click();
+      data = yaml.parse(await page.locator("#output").inputValue());
+      assert.equal(data.proxies.length, 2);
+      assert.notEqual(data.proxies[0].name, data.proxies[1].name);
+      assert.deepEqual(data.rules, ["MATCH,DIRECT"]);
+      await page.locator("#input").fill("invalid");
+      await page.locator("#convert").click();
+      assert.equal(await page.locator("#output").inputValue(), "");
+      assert.equal(await page.locator("#download").isDisabled(), true);
+      await page.locator("#clear").click();
+      assert.equal(await page.locator("#input").inputValue(), "");
+      assert.equal(await page.locator("#template").inputValue(), "");
+      assert.ok(requests.every(url => target.startsWith("file:") ? url.startsWith("file:") || url.startsWith("blob:") : url.startsWith("http://127.0.0.1:8765/") || url.startsWith("blob:")));
+      await page.close();
+    }
+    console.log("Chromium online and offline smoke tests passed");
+  } finally { await browser.close(); }
+})().catch(err => {console.error(err.message); process.exitCode=1;});
